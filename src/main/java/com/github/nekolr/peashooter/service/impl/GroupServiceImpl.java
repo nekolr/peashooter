@@ -188,7 +188,11 @@ public class GroupServiceImpl implements IGroupService {
 
     @Override
     public String getRss(String filename) {
-        return rssLoader.loadFromFile(getGroupRssFilepath(filename));
+        String filepath = getGroupRssFilepath(filename);
+        if (!Files.exists(Paths.get(filepath))) {
+            return null;
+        }
+        return rssLoader.loadFromFile(filepath);
     }
 
     @Override
@@ -197,18 +201,14 @@ public class GroupServiceImpl implements IGroupService {
         List<SyndEntry> entryList = new ArrayList<>();
         String mappingUrl = settingsManager.get().getBasic().getMappingUrl();
         for (Group group : groupList) {
-            String rss = rssLoader.loadFromFile(getGroupRssFilepath(group.getId()));
-            SyndFeed feed = FeedUtils.getFeed(rss);
-            entryList.addAll(FeedUtils.getEntries(feed));
+            entryList.addAll(rssLoader.loadEntriesFromFile(getGroupRssFilepath(group.getId())));
         }
 
         // 先将分组转换的结果，按照发布时间去重，保留最新发布的
         entryList = this.distinctByPubDate(entryList);
 
         // 加上自动转换分组
-        String autoRss = rssLoader.loadFromFile(getAutomatedGroupRssFilepath());
-        SyndFeed autoFeed = FeedUtils.getFeed(autoRss);
-        entryList.addAll(FeedUtils.getEntries(autoFeed));
+        entryList.addAll(rssLoader.loadEntriesFromFile(getAutomatedGroupRssFilepath()));
 
         // 再将所有的条目去重，保留靠前的，也就是分组转换到的结果优先
         entryList = this.distinctByOrderAsc(entryList);

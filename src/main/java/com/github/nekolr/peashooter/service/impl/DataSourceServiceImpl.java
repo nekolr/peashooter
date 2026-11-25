@@ -28,6 +28,8 @@ import org.springframework.cache.annotation.Caching;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
@@ -90,12 +92,33 @@ public class DataSourceServiceImpl implements IDataSourceService {
             throw new IllegalArgumentException("刷新间隔必须为正整数秒");
         }
 
-        dataSource = dataSourceRepository.save(dataSource);
-        if (Objects.nonNull(dataSource.getId())) {
-            jobManager.removeJob(String.valueOf(dataSource.getId()));
+        DataSource saved = dataSourceRepository.save(dataSource);
+        Long savedId = saved.getId();
+        Integer savedRefreshSeconds = saved.getRefreshSeconds();
+        Runnable reschedule = () -> {
+            if (Objects.nonNull(savedId)) {
+                jobManager.removeJob(String.valueOf(savedId));
+            }
+            jobManager.addJob(savedId, savedRefreshSeconds);
+        };
+        // 事务提交后再注册 Quartz 任务，避免 .startNow() 在事务未提交前就查库导致读不到最新数据，
+        // 同时也避免事务回滚时误删已有任务
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    try {
+                        reschedule.run();
+                    } catch (Exception e) {
+                        log.error("数据源 {} 已提交入库，但重新调度定时刷新任务失败", savedId, e);
+                        throw e;
+                    }
+                }
+            });
+        } else {
+            reschedule.run();
         }
-        jobManager.addJob(dataSource.getId(), dataSource.getRefreshSeconds());
-        return dataSource;
+        return saved;
     }
 
     @Override

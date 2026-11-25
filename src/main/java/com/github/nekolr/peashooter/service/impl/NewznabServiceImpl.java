@@ -16,14 +16,11 @@ import com.github.nekolr.peashooter.util.FeedUtils;
 import com.github.nekolr.peashooter.util.MagnetUtils;
 import com.rometools.rome.feed.synd.SyndEnclosure;
 import com.rometools.rome.feed.synd.SyndEntry;
-import com.rometools.rome.feed.synd.SyndFeed;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -150,7 +147,7 @@ public class NewznabServiceImpl implements INewznabService {
         Map<String, NewznabItem> byGuid = new LinkedHashMap<>();
 
         for (Group group : groupRepository.findAll()) {
-            for (SyndEntry entry : loadEntries(getGroupRssFilepath(group.getId()))) {
+            for (SyndEntry entry : rssLoader.loadEntriesFromFile(getGroupRssFilepath(group.getId()))) {
                 NewznabItem item = toItem(entry, group.getReferenceId());
                 if (Objects.nonNull(item)) {
                     byGuid.putIfAbsent(item.guid(), item);
@@ -158,7 +155,7 @@ public class NewznabServiceImpl implements INewznabService {
             }
         }
 
-        for (SyndEntry entry : loadEntries(getAutomatedGroupRssFilepath())) {
+        for (SyndEntry entry : rssLoader.loadEntriesFromFile(getAutomatedGroupRssFilepath())) {
             NewznabItem item = toItem(entry, null);
             if (Objects.nonNull(item)) {
                 byGuid.putIfAbsent(item.guid(), item);
@@ -211,26 +208,6 @@ public class NewznabServiceImpl implements INewznabService {
         return new NewznabItem(title, guid, pubDate, downloadUrl, enclosureType, size,
                 NEWZNAB_ITEM_CATEGORIES, seriesId, tvdbId, season, episode,
                 magnet ? downloadUrl : null, magnet ? MagnetUtils.extractInfoHash(downloadUrl) : null);
-    }
-
-    /**
-     * 读取并解析分组 RSS 文件，文件不存在或解析失败时返回空列表
-     */
-    private List<SyndEntry> loadEntries(String filepath) {
-        if (!Files.exists(Paths.get(filepath))) {
-            return Collections.emptyList();
-        }
-        try {
-            String xml = rssLoader.loadFromFile(filepath);
-            if (!StringUtils.hasText(xml)) {
-                return Collections.emptyList();
-            }
-            SyndFeed feed = FeedUtils.getFeed(xml);
-            return FeedUtils.getEntries(feed);
-        } catch (Exception e) {
-            log.warn("解析分组 RSS 文件失败：{}", filepath, e);
-            return Collections.emptyList();
-        }
     }
 
     /**

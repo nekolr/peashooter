@@ -56,7 +56,7 @@ public class RssConvertorImpl implements RssConvertor {
             SyndEnclosure enclosure = FeedUtils.createEnclosure();
             enclosure.setUrl(item.enclosure().url());
             enclosure.setType(item.enclosure().type());
-            enclosure.setLength(item.enclosure().length());
+            enclosure.setLength(Objects.requireNonNullElse(item.enclosure().length(), 0L));
             FeedUtils.setEnclosures(entry, List.of(enclosure));
 
             entries.add(entry);
