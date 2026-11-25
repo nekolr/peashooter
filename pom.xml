@@ -36,7 +36,8 @@
                 </os>
             </activation>
             <properties>
-                <npm>npm.cmd</npm>
+                <npm.shell>cmd</npm.shell>
+                <npm.shell.flag>/c</npm.shell.flag>
             </properties>
         </profile>
         <profile>
@@ -47,7 +48,8 @@
                 </os>
             </activation>
             <properties>
-                <npm>npm</npm>
+                <npm.shell>sh</npm.shell>
+                <npm.shell.flag>-c</npm.shell.flag>
             </properties>
         </profile>
     </profiles>
@@ -214,10 +216,10 @@
                             <goal>exec</goal>
                         </goals>
                         <configuration>
-                            <executable>${npm}</executable>
+                            <executable>${npm.shell}</executable>
                             <arguments>
-                                <argument>install</argument>
-                                <argument>--registry=https://registry.npmmirror.com/</argument>
+                                <argument>${npm.shell.flag}</argument>
+                                <argument>npm install --registry=https://registry.npmmirror.com/</argument>
                             </arguments>
                             <workingDirectory>${basedir}/src/peashooter-ui</workingDirectory>
                         </configuration>
@@ -229,10 +231,10 @@
                             <goal>exec</goal>
                         </goals>
                         <configuration>
-                            <executable>${npm}</executable>
+                            <executable>${npm.shell}</executable>
                             <arguments>
-                                <argument>run</argument>
-                                <argument>build</argument>
+                                <argument>${npm.shell.flag}</argument>
+                                <argument>npm run build</argument>
                             </arguments>
                             <workingDirectory>${basedir}/src/peashooter-ui</workingDirectory>
                         </configuration>
