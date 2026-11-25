@@ -5,12 +5,15 @@ import com.github.nekolr.peashooter.controller.cmd.auth.LoginCmd;
 import com.github.nekolr.peashooter.controller.vo.auth.LoginVo;
 import com.github.nekolr.peashooter.controller.vo.auth.UserInfoVo;
 import com.github.nekolr.peashooter.dto.UserInfoDto;
+import com.github.nekolr.peashooter.exception.BusinessException;
 import com.github.nekolr.peashooter.security.ContextHolder;
 import com.github.nekolr.peashooter.security.TokenProvider;
 import com.github.nekolr.peashooter.service.IUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Objects;
 
 @Component
@@ -32,8 +35,12 @@ public class UserServiceImpl implements IUserService {
     @Override
     public LoginVo login(LoginCmd cmd) {
         UserInfoDto userInfoDto = findByUsername(cmd.getUsername());
-        if (Objects.isNull(userInfoDto) || !cmd.getPassword().equals(userInfoDto.password())) {
-            throw new RuntimeException("无效的用户名或密码");
+        if (Objects.isNull(userInfoDto) || Objects.isNull(cmd.getPassword())
+                || Objects.isNull(userInfoDto.password())
+                || !MessageDigest.isEqual(
+                        cmd.getPassword().getBytes(StandardCharsets.UTF_8),
+                        userInfoDto.password().getBytes(StandardCharsets.UTF_8))) {
+            throw new BusinessException("无效的用户名或密码");
         }
         String token = tokenProvider.createToken(cmd.getUsername());
         UserInfoVo userInfoVo = new UserInfoVo(cmd.getUsername());
@@ -44,7 +51,7 @@ public class UserServiceImpl implements IUserService {
     public UserInfoVo currentUserInfo() {
         String username = contextHolder.getCurrUsername();
         if (Objects.isNull(username)) {
-            throw new RuntimeException("用户未登录");
+            throw new BusinessException("用户未登录");
         }
         return new UserInfoVo(username);
     }

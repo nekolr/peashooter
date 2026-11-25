@@ -1,16 +1,16 @@
 package com.github.nekolr.peashooter.config;
 
+import com.github.nekolr.peashooter.util.FileUtils;
 import com.github.nekolr.peashooter.util.JacksonUtils;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.util.function.UnaryOperator;
 
 import static com.github.nekolr.peashooter.constant.Peashooter.SETTINGS_DIR;
 import static com.github.nekolr.peashooter.constant.Peashooter.SETTINGS_FILE_NAME;
@@ -31,23 +31,31 @@ public class SettingsManager {
     }
 
     /**
-     * 更新配置
+     * 更新配置（先原子落盘再替换内存快照，避免写盘失败导致内存与磁盘不一致）
      */
     public synchronized void update(Settings settings) {
+        this.dumpFile(settings);
         this.settings = settings;
-        this.dumpFile();
+    }
+
+    /**
+     * 在锁内基于当前快照原子执行读-改-写，避免并发修改不同配置分组时发生更新丢失
+     */
+    public synchronized Settings update(UnaryOperator<Settings> updater) {
+        Settings next = updater.apply(this.settings);
+        this.update(next);
+        return next;
     }
 
     /**
      * 写配置文件
      */
-    private void dumpFile() {
+    private void dumpFile(Settings target) {
         try {
             String prettyJson = JacksonUtils.tryParse(() ->
-                    JacksonUtils.getObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(settings));
+                    JacksonUtils.getObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(target));
             Path filepath = Paths.get(SETTINGS_DIR + SETTINGS_FILE_NAME);
-            Files.writeString(filepath, prettyJson, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            FileUtils.writeStringAtomically(filepath, prettyJson);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }

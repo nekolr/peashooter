@@ -35,71 +35,60 @@ public class SettingsServiceImpl implements ISettingsService {
 
     @Override
     public void setBasic(SetBasicCmd cmd) {
-        Settings settings = settingsManager.get();
-
         Basic basic = Settings.Basic.builder()
                 .mappingUrl(cmd.mappingUrl())
                 .apiKey(cmd.apiKey())
                 .build();
 
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(basic, settings.getSonarr(), settings.getQbittorrent(),
+        // 在锁内构造全新的 Settings 整体替换，避免并发更新丢失与可见性问题
+        settingsManager.update(settings -> new Settings(basic, settings.getSonarr(), settings.getQbittorrent(),
                 settings.getHttpProxy(), settings.getTheMovieDb()));
     }
 
     @Override
     public void setProxy(SetHttpProxyCmd cmd) {
-        Settings settings = settingsManager.get();
-
         HttpProxy httpProxy = Settings.HttpProxy.builder()
                 .ip(cmd.ip())
                 .port(cmd.port())
                 .build();
 
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(settings.getBasic(), settings.getSonarr(), settings.getQbittorrent(),
+        settingsManager.update(settings -> new Settings(settings.getBasic(), settings.getSonarr(), settings.getQbittorrent(),
                 httpProxy, settings.getTheMovieDb()));
     }
 
     @Override
     public void setSonarr(SetSonarrCmd cmd) {
-        Settings settings = settingsManager.get();
-
         Sonarr sonarr = Settings.Sonarr.builder()
                 .url(cmd.url())
                 .apiKey(cmd.apiKey())
                 .syncSeconds(cmd.syncSeconds())
                 .build();
 
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(settings.getBasic(), sonarr, settings.getQbittorrent(),
+        settingsManager.update(settings -> new Settings(settings.getBasic(), sonarr, settings.getQbittorrent(),
                 settings.getHttpProxy(), settings.getTheMovieDb()));
     }
 
     @Override
     public void setQbittorrent(SetQbittorrentCmd cmd) {
-        Settings settings = settingsManager.get();
-
         QBitTorrent qBitTorrent = Settings.QBitTorrent.builder()
                 .url(cmd.url())
                 .username(cmd.username())
                 .password(cmd.password())
                 .build();
 
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(settings.getBasic(), settings.getSonarr(), qBitTorrent,
+        settingsManager.update(settings -> new Settings(settings.getBasic(), settings.getSonarr(), qBitTorrent,
                 settings.getHttpProxy(), settings.getTheMovieDb()));
     }
 
     @Override
     public String refreshApiKey() {
-        Settings settings = settingsManager.get();
-        String apiKey = RandomUtil.generate(32);
-        Basic basic = new Basic(apiKey, settings.getBasic().getMappingUrl());
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(basic, settings.getSonarr(), settings.getQbittorrent(),
-                settings.getHttpProxy(), settings.getTheMovieDb()));
-        return apiKey;
+        Settings updated = settingsManager.update(settings -> {
+            String apiKey = RandomUtil.generate(32);
+            Basic basic = new Basic(apiKey, settings.getBasic().getMappingUrl());
+            return new Settings(basic, settings.getSonarr(), settings.getQbittorrent(),
+                    settings.getHttpProxy(), settings.getTheMovieDb());
+        });
+        return updated.getBasic().getApiKey();
     }
 
     @Override
@@ -109,15 +98,12 @@ public class SettingsServiceImpl implements ISettingsService {
 
     @Override
     public void setTheMovieDb(SetTheMovieDbCmd cmd) {
-        Settings settings = settingsManager.get();
-
         TheMovieDb theMovieDb = Settings.TheMovieDb.builder()
                 .apiKey(cmd.apiKey())
                 .useProxy(cmd.useProxy())
                 .build();
 
-        // 构造全新的 Settings 整体替换，避免在共享对象上原地修改造成可见性问题
-        settingsManager.update(new Settings(settings.getBasic(), settings.getSonarr(), settings.getQbittorrent(),
+        settingsManager.update(settings -> new Settings(settings.getBasic(), settings.getSonarr(), settings.getQbittorrent(),
                 settings.getHttpProxy(), theMovieDb));
     }
 }

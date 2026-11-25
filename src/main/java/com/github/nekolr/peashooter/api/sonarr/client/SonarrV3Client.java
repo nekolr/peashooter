@@ -9,8 +9,8 @@ import com.github.nekolr.peashooter.api.sonarr.response.Notification;
 import com.github.nekolr.peashooter.api.sonarr.response.Series;
 import com.github.nekolr.peashooter.api.sonarr.response.Status;
 import com.github.nekolr.peashooter.config.SettingsManager;
+import com.github.nekolr.peashooter.exception.BusinessException;
 import com.github.nekolr.peashooter.util.JacksonUtils;
-import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
@@ -74,7 +74,7 @@ public class SonarrV3Client implements SonarrV3Api {
         if (response.getStatusCode().is2xxSuccessful()) {
             return Boolean.TRUE;
         } else {
-            throw new IllegalStateException("Sonarr 添加 Torznab 索引器失败：status=" + response.getStatusCode()
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, "Sonarr 添加 Torznab 索引器失败：status=" + response.getStatusCode()
                     + "，body=" + response.getBody());
         }
     }
@@ -100,7 +100,7 @@ public class SonarrV3Client implements SonarrV3Api {
         if (response.getStatusCode().is2xxSuccessful()) {
             return Boolean.TRUE;
         } else {
-            throw new IllegalStateException("Sonarr 更新 Torznab 索引器失败：status=" + response.getStatusCode()
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, "Sonarr 更新 Torznab 索引器失败：status=" + response.getStatusCode()
                     + "，body=" + response.getBody());
         }
     }
@@ -119,7 +119,7 @@ public class SonarrV3Client implements SonarrV3Api {
                 .toEntity(String.class);
 
         if (response.getStatusCode() != HttpStatus.OK) {
-            throw new IllegalStateException("获取 Sonarr 索引器列表失败：status=" + response.getStatusCode()
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, "获取 Sonarr 索引器列表失败：status=" + response.getStatusCode()
                     + "，body=" + response.getBody());
         }
 

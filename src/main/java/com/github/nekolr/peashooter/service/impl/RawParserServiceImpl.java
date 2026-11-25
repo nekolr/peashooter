@@ -325,11 +325,7 @@ public class RawParserServiceImpl implements IRawParserService {
             String json = JacksonUtils.tryParse(() ->
                     JacksonUtils.getObjectMapper().writeValueAsString(cached));
             Path cachePath = Paths.get(SONARR_ID_ALIAS_TITLE_CACHED_FILE_PATH);
-            // 确保父目录存在
-            if (cachePath.getParent() != null) {
-                Files.createDirectories(cachePath.getParent());
-            }
-            Files.writeString(cachePath, json, StandardCharsets.UTF_8);
+            FileUtils.writeStringAtomically(cachePath, json);
         } catch (IOException e) {
             log.error("写入缓存文件失败", e);
             throw new RuntimeException(e);

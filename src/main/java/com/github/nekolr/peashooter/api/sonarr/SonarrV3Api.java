@@ -8,6 +8,7 @@ import com.github.nekolr.peashooter.api.sonarr.response.Indexer;
 import com.github.nekolr.peashooter.api.sonarr.response.Notification;
 import com.github.nekolr.peashooter.api.sonarr.response.Series;
 import com.github.nekolr.peashooter.api.sonarr.response.Status;
+import com.github.nekolr.peashooter.exception.BusinessException;
 
 import java.util.List;
 
@@ -41,14 +42,14 @@ public interface SonarrV3Api {
     /**
      * 添加 Torznab（Newznab）索引器
      *
-     * @throws IllegalStateException Sonarr 返回错误状态时抛出，异常信息包含 status 与响应体
+     * @throws BusinessException Sonarr 返回错误状态时抛出，异常信息包含 status 与响应体
      */
     Boolean addTorznabIndexer(AddTorznabIndexer indexer);
 
     /**
      * 更新 Torznab（Newznab）索引器
      *
-     * @throws IllegalStateException Sonarr 返回错误状态时抛出，异常信息包含 status 与响应体
+     * @throws BusinessException Sonarr 返回错误状态时抛出，异常信息包含 status 与响应体
      */
     Boolean updateTorznabIndexer(AddTorznabIndexer indexer);
 

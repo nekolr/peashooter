@@ -6,6 +6,7 @@ import com.github.nekolr.peashooter.controller.vo.datasource.ItemTitleVo;
 import com.github.nekolr.peashooter.controller.vo.datasource.MatchResultVo;
 import com.github.nekolr.peashooter.entity.domain.DataSource;
 import com.github.nekolr.peashooter.entity.domain.GroupDataSource;
+import com.github.nekolr.peashooter.exception.BusinessException;
 import com.github.nekolr.peashooter.job.datasource.DataSourceRssRefreshJobManager;
 import com.github.nekolr.peashooter.repository.DataSourceRepository;
 import com.github.nekolr.peashooter.rss.convertor.Matcher;
@@ -37,6 +38,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -53,6 +56,10 @@ public class DataSourceServiceImpl implements IDataSourceService {
     private final DataSourceRssRefreshJobManager jobManager;
     private final DataSourceRepository dataSourceRepository;
     private final IGroupDataSourceService gdService;
+    /**
+     * 按数据源 ID 互斥刷新，防止手动刷新与 Quartz 定时任务并发写同一数据源的 DB 记录与 XML 文件
+     */
+    private final ConcurrentHashMap<Long, ReentrantLock> refreshLocks = new ConcurrentHashMap<>();
 
     @Override
     @Cacheable(key = "'all'")
@@ -67,7 +74,7 @@ public class DataSourceServiceImpl implements IDataSourceService {
         // 仍被分组引用的数据源不允许删除（分组正则配置价值高，避免误删）
         List<GroupDataSource> references = gdService.getByDatasourceId(id);
         if (!CollectionUtils.isEmpty(references)) {
-            throw new RuntimeException("该数据源仍被 " + references.size() + " 个分组使用，请先解除关联");
+            throw new BusinessException("该数据源仍被 " + references.size() + " 个分组使用，请先解除关联");
         }
         dataSourceRepository.deleteById(id);
         boolean success = jobManager.removeJob(String.valueOf(id));
@@ -80,6 +87,7 @@ public class DataSourceServiceImpl implements IDataSourceService {
         } catch (IOException e) {
             log.warn("删除数据源 {} 的 rss 缓存文件失败", id, e);
         }
+        refreshLocks.remove(id);
     }
 
     @Override
@@ -137,23 +145,32 @@ public class DataSourceServiceImpl implements IDataSourceService {
     @Override
     @Caching(evict = {@CacheEvict(key = "'all'"), @CacheEvict(key = "#p0")})
     public boolean refreshRss(Long id) {
-        boolean refreshed = false;
-        DataSource dataSource = dataSourceRepository.findById(id).orElse(null);
-        if (Objects.nonNull(dataSource)) {
-            String xml = rssLoader.load(dataSource.getSourceUrl(), dataSource.getUseProxy());
-            if (Objects.nonNull(xml)) {
-                String sign = Md5Util.md5(xml);
-                if (!Objects.equals(sign, dataSource.getSignature())) {
-                    dataSource.setSignature(sign);
-                    this.dataSourceRepository.save(dataSource);
-                    rssWriter.write(xml, getDatasourceRssFilepath(id));
-                    refreshed = true;
-                }
-            } else {
-                log.warn("加载数据源 {} 的 rss 失败，url: {}", id, dataSource.getSourceUrl());
-            }
+        if (Objects.isNull(id)) {
+            return false;
         }
-        return refreshed;
+        ReentrantLock lock = refreshLocks.computeIfAbsent(id, _ -> new ReentrantLock());
+        lock.lock();
+        try {
+            boolean refreshed = false;
+            DataSource dataSource = dataSourceRepository.findById(id).orElse(null);
+            if (Objects.nonNull(dataSource)) {
+                String xml = rssLoader.load(dataSource.getSourceUrl(), Boolean.TRUE.equals(dataSource.getUseProxy()));
+                if (Objects.nonNull(xml)) {
+                    String sign = Md5Util.md5(xml);
+                    if (!Objects.equals(sign, dataSource.getSignature())) {
+                        dataSource.setSignature(sign);
+                        this.dataSourceRepository.save(dataSource);
+                        rssWriter.write(xml, getDatasourceRssFilepath(id));
+                        refreshed = true;
+                    }
+                } else {
+                    log.warn("加载数据源 {} 的 rss 失败，url: {}", id, dataSource.getSourceUrl());
+                }
+            }
+            return refreshed;
+        } finally {
+            lock.unlock();
+        }
     }
 
     @Override

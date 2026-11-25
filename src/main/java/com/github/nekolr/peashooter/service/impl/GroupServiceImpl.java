@@ -7,6 +7,7 @@ import com.github.nekolr.peashooter.controller.vo.group.GroupVo;
 import com.github.nekolr.peashooter.entity.domain.Group;
 import com.github.nekolr.peashooter.entity.domain.GroupDataSource;
 import com.github.nekolr.peashooter.entity.mapper.GroupMapper;
+import com.github.nekolr.peashooter.exception.BusinessException;
 import com.github.nekolr.peashooter.repository.GroupRepository;
 import com.github.nekolr.peashooter.rss.Item;
 import com.github.nekolr.peashooter.rss.convertor.ConvertContext;
@@ -77,7 +78,7 @@ public class GroupServiceImpl implements IGroupService {
     public GroupVo getById(Long id) {
         Group group = groupRepository.findById(id).orElse(null);
         if (Objects.isNull(group)) {
-            throw new RuntimeException("group not found, id: " + id);
+            throw new BusinessException("分组不存在，id: " + id);
         }
 
         List<GroupDataSource> gdList = gdService.getByGroupId(group.getId());
