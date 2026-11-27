@@ -11,7 +11,6 @@ public interface Peashooter {
     String CHARSET = "utf-8";
     String XML_SUFFIX = ".xml";
     String RSS_2_0 = "rss_2.0";
-    String MI_KAN_URL = "https://mikanani.me";
     String VERSION = "0.0.1";
     String RSS_DESCRIPTION = "rss convertor";
     String AUTOMATED = "automated";

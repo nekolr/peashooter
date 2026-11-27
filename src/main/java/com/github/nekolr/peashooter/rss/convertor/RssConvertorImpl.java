@@ -1,5 +1,7 @@
 package com.github.nekolr.peashooter.rss.convertor;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.nekolr.peashooter.api.sonarr.SonarrV3Api;
 import com.github.nekolr.peashooter.api.sonarr.response.Series;
 import com.github.nekolr.peashooter.config.SettingsManager;
@@ -12,10 +14,12 @@ import com.rometools.rome.feed.synd.SyndFeed;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
 
 import java.util.*;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 import static com.github.nekolr.peashooter.constant.Peashooter.*;
 
 @Component
@@ -26,6 +30,13 @@ public class RssConvertorImpl implements RssConvertor {
     private final SonarrV3Api sonarrV3Api;
     private final SettingsManager settingsManager;
     private final ResolvePubDateUtil resolvePubDateUtil;
+
+    /**
+     * 编译后的正则表达式缓存，避免对同一数据源的数百条记录重复编译相同正则
+     */
+    private final Cache<String, Pattern> patternCache = Caffeine.newBuilder()
+            .maximumSize(256)
+            .build();
 
     @Override
     public String combine(List<Item> items, Long groupId) {
@@ -75,6 +86,9 @@ public class RssConvertorImpl implements RssConvertor {
         }
 
         List<Matcher> matchers = ctx.matchers();
+        if (CollectionUtils.isEmpty(matchers)) {
+            return item;
+        }
         // 优先走请求内缓存，避免同一次刷新中对同一剧集重复调用 Sonarr API
         Map<String, Series> seriesCache = ctx.seriesCache();
         Series series = seriesCache.get(ctx.referenceId());
@@ -92,11 +106,29 @@ public class RssConvertorImpl implements RssConvertor {
         String originalTitle = episodeTitle;
 
         for (Matcher matcher : matchers) {
-            Pattern pattern = Pattern.compile(matcher.regexp());
-            java.util.regex.Matcher m = pattern.matcher(originalTitle);
+            if (Objects.isNull(matcher) || !StringUtils.hasText(matcher.regexp())) {
+                continue;
+            }
             int offset = Objects.requireNonNullElse(matcher.offset(), 0);
+            if (offset < 0 || offset > originalTitle.length()) {
+                continue;
+            }
+            Pattern pattern;
+            try {
+                pattern = patternCache.get(matcher.regexp(), Pattern::compile);
+            } catch (PatternSyntaxException e) {
+                log.warn("分组 {} 的正则表达式非法，跳过：{}", ctx.groupId(), matcher.regexp(), e);
+                continue;
+            }
+            java.util.regex.Matcher m = pattern.matcher(originalTitle);
             if (m.find(offset)) {
-                String episodeNum = m.group(EPISODE_NUM_GROUP_NAME);
+                String episodeNum;
+                try {
+                    episodeNum = m.group(EPISODE_NUM_GROUP_NAME);
+                } catch (IllegalArgumentException e) {
+                    log.warn("分组 {} 的正则缺少命名分组 (?<{}>...)，跳过：{}", ctx.groupId(), EPISODE_NUM_GROUP_NAME, matcher.regexp());
+                    continue;
+                }
                 if (!StringUtils.hasText(episodeNum)) {
                     log.warn("条目 [{}] 未匹配到剧集编号分组，跳过", originalTitle);
                     continue;
@@ -125,7 +157,7 @@ public class RssConvertorImpl implements RssConvertor {
                 }
 
                 String guid = FeedUtils.getUri(entry);
-                Date pubDate = resolvePubDateUtil.resolvePubDate(entry, link);
+                Date pubDate = resolvePubDateUtil.resolvePubDate(entry);
 
                 Integer season = matcher.season();
                 Enclosure enclosure = resolveEnclosure(entry, originalTitle);

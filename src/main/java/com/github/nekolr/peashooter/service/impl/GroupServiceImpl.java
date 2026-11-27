@@ -64,7 +64,9 @@ public class GroupServiceImpl implements IGroupService {
     public void removeById(Long id) {
         groupRepository.deleteById(id);
         List<GroupDataSource> groupDataSources = gdService.getByGroupId(id);
-        groupDataSources.forEach(gd -> gdService.removeById(gd.getId()));
+        if (!CollectionUtils.isEmpty(groupDataSources)) {
+            gdService.deleteList(groupDataSources);
+        }
         // 删除本地的分组 rss 文件，失败仅记 warn 不阻断
         try {
             Files.deleteIfExists(Paths.get(getGroupRssFilepath(id)));
@@ -85,9 +87,7 @@ public class GroupServiceImpl implements IGroupService {
         List<Long> dsList = gdList.stream().map(GroupDataSource::getDatasourceId).toList();
         GroupVo groupVo = groupMapper.toVo(group);
         groupVo.setDataSourceIds(dsList.toArray(new Long[0]));
-        groupVo.setMatchers(JacksonUtils.tryParse(() ->
-                JacksonUtils.getObjectMapper().readValue(group.getMatchersJson(),
-                        JacksonUtils.getObjectMapper().getTypeFactory().constructCollectionType(List.class, Matcher.class))));
+        groupVo.setMatchers(parseMatchers(group.getMatchersJson()));
         return groupVo;
     }
 
@@ -120,10 +120,11 @@ public class GroupServiceImpl implements IGroupService {
     public void saveGroup(SaveGroupCmd saveGroupCmd) {
         Group group = groupMapper.toDomain(saveGroupCmd);
 
-        if (!CollectionUtils.isEmpty(saveGroupCmd.matchers())) {
-            group.setMatchersJson(JacksonUtils.tryParse(() ->
-                    JacksonUtils.getObjectMapper().writeValueAsString(saveGroupCmd.matchers())));
-        }
+        List<Matcher> matchersToSave = CollectionUtils.isEmpty(saveGroupCmd.matchers())
+                ? Collections.emptyList()
+                : saveGroupCmd.matchers();
+        group.setMatchersJson(JacksonUtils.tryParse(() ->
+                JacksonUtils.getObjectMapper().writeValueAsString(matchersToSave)));
 
         group.setUpdateTime(new Date());
         groupRepository.save(group);
@@ -151,9 +152,7 @@ public class GroupServiceImpl implements IGroupService {
         if (Objects.isNull(group)) {
             return;
         }
-        List<Matcher> matchers = JacksonUtils.tryParse(() ->
-                JacksonUtils.getObjectMapper().readValue(group.getMatchersJson(),
-                        JacksonUtils.getObjectMapper().getTypeFactory().constructCollectionType(List.class, Matcher.class)));
+        List<Matcher> matchers = parseMatchers(group.getMatchersJson());
 
         List<Item> items = new ArrayList<>();
         ConvertContext convertContext = ConvertContext.builder()
@@ -172,9 +171,13 @@ public class GroupServiceImpl implements IGroupService {
                 List<SyndEntry> entryList = FeedUtils.getEntries(syndFeed);
                 if (!CollectionUtils.isEmpty(entryList)) {
                     for (SyndEntry entry : entryList) {
-                        Item item = rssConvertor.convert(entry, convertContext);
-                        if (Objects.nonNull(item)) {
-                            items.add(item);
+                        try {
+                            Item item = rssConvertor.convert(entry, convertContext);
+                            if (Objects.nonNull(item)) {
+                                items.add(item);
+                            }
+                        } catch (Exception e) {
+                            log.warn("分组 {} 转换条目 [{}] 失败，跳过", group.getId(), FeedUtils.getTitle(entry), e);
                         }
                     }
                 }
@@ -185,6 +188,15 @@ public class GroupServiceImpl implements IGroupService {
         }
         String xml = rssConvertor.combine(items, group.getId());
         rssWriter.write(xml, getGroupRssFilepath(group.getId()));
+    }
+
+    private List<Matcher> parseMatchers(String matchersJson) {
+        if (!StringUtils.hasText(matchersJson)) {
+            return Collections.emptyList();
+        }
+        return JacksonUtils.tryParse(() ->
+                JacksonUtils.getObjectMapper().readValue(matchersJson,
+                        JacksonUtils.getObjectMapper().getTypeFactory().constructCollectionType(List.class, Matcher.class)));
     }
 
     @Override

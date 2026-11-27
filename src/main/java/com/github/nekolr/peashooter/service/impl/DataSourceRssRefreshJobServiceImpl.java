@@ -37,7 +37,12 @@ public class DataSourceRssRefreshJobServiceImpl implements DataSourceRssRefreshJ
                 }
             }
             log.info("刷新分组完毕，开始执行自动解析转换任务");
-            rawParserService.autoParseAll();
+            try {
+                rawParserService.autoParseAll();
+            } catch (Exception e) {
+                // 自动解析失败不影响数据源与分组本身的刷新结果
+                log.error("执行自动解析转换任务失败", e);
+            }
             log.info("刷新任务执行结束");
             return;
         }

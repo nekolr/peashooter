@@ -70,52 +70,133 @@ public class RawParserServiceImpl implements IRawParserService {
     @Override
     public void autoParseAll() {
         List<Series> monitoredSeries = this.getMonitoredSeries();
-        this.cachedSonarrIdTitleMap(monitoredSeries);
+        if (Objects.isNull(monitoredSeries)) {
+            log.warn("无法获取 Sonarr 剧集列表，保留现有自动分组 RSS");
+            return;
+        }
+        if (!monitoredSeries.isEmpty()) {
+            this.cachedSonarrIdTitleMap(monitoredSeries);
+        }
 
         // 方法级缓存：同一次解析中对同一剧集只调用一次 Sonarr API
         Map<String, Series> seriesCache = new HashMap<>();
 
         List<Item> items = new ArrayList<>();
         List<DataSource> dataSources = dataSourceService.findAll();
-        for (DataSource dataSource : dataSources) {
-            Long datasourceId = dataSource.getId();
-            try {
-                String rss = rssLoader.loadFromFile(getDatasourceRssFilepath(datasourceId));
-                SyndFeed syndFeed = FeedUtils.getFeed(rss);
-                List<SyndEntry> entryList = FeedUtils.getEntries(syndFeed);
-                if (CollectionUtils.isEmpty(entryList)) {
-                    continue;
+        int failedSources = 0;
+        int totalEntries = 0;
+        int failedEntries = 0;
+        if (!monitoredSeries.isEmpty()) {
+            for (DataSource dataSource : dataSources) {
+                Long datasourceId = dataSource.getId();
+                try {
+                    String rss = rssLoader.loadFromFile(getDatasourceRssFilepath(datasourceId));
+                    SyndFeed syndFeed = FeedUtils.getFeed(rss);
+                    List<SyndEntry> entryList = FeedUtils.getEntries(syndFeed);
+                    if (CollectionUtils.isEmpty(entryList)) {
+                        continue;
+                    }
+                    ParseBatchResult batchResult = this.parseEntries(entryList, monitoredSeries, seriesCache);
+                    items.addAll(batchResult.items());
+                    totalEntries += entryList.size();
+                    failedEntries += batchResult.failedCount();
+                } catch (Exception e) {
+                    failedSources++;
+                    // 单个数据源解析失败不影响其他数据源
+                    log.warn("解析数据源 {} 的 rss 失败，跳过", datasourceId, e);
                 }
-                items.addAll(this.parseEntries(entryList, monitoredSeries, seriesCache));
-            } catch (Exception e) {
-                // 单个数据源解析失败不影响其他数据源
-                log.warn("解析数据源 {} 的 rss 失败，跳过", datasourceId, e);
             }
         }
 
-        if (items.isEmpty()) {
+        // 所有数据源均读取失败，或全部条目均发生解析异常时不覆盖已有结果，避免瞬时故障清空自动订阅
+        if (!monitoredSeries.isEmpty() && !dataSources.isEmpty() && failedSources == dataSources.size()) {
+            log.warn("全部 {} 个数据源解析失败，保留现有自动分组 RSS", failedSources);
+            return;
+        }
+        if (totalEntries > 0 && failedEntries == totalEntries) {
+            log.warn("全部 {} 条 RSS 条目均解析异常，保留现有自动分组 RSS", totalEntries);
             return;
         }
 
         // 根据源优先级，排除掉不需要的源
-        items = this.filterItemsBySourcePriority(items);
+        if (!items.isEmpty()) {
+            items = this.filterItemsBySourcePriority(items);
+        }
+
+        // 若部分数据源读取失败，合并已有 automated.xml 中未冲突（按 guid）的旧条目，避免丢弃故障源历史记录
+        if (failedSources > 0) {
+            items = this.mergeExistingAutomatedItems(items);
+        }
 
         String xml = rssConvertor.combine(items, null);
         String signature = Md5Util.md5(xml);
 
         synchronized (this) {
             if (!signature.equals(automatedRssFileSignature)) {
-                automatedRssFileSignature = signature;
+                // 先写盘成功后再推进签名，避免写盘失败后后续刷新被误判为无变化
                 rssWriter.write(xml, getAutomatedGroupRssFilepath());
+                automatedRssFileSignature = signature;
             }
         }
     }
 
     /**
-     * 解析一批 RSS 条目，返回匹配到的 Item 列表
+     * 当部分数据源失败时，保留现有 automated.xml 中 guid 与标准化集标题均不在本次健康源结果内的旧条目
+     * （同一集已有更高优先级新种时按 title 去重，避免产生重复集）
      */
-    private List<Item> parseEntries(List<SyndEntry> entryList, List<Series> monitoredSeries, Map<String, Series> seriesCache) {
+    private List<Item> mergeExistingAutomatedItems(List<Item> freshItems) {
+        List<Item> merged = new ArrayList<>(freshItems);
+        Set<String> existingGuids = freshItems.stream()
+                .map(Item::guid)
+                .filter(StringUtils::hasText)
+                .collect(Collectors.toCollection(HashSet::new));
+        Set<String> existingTitles = freshItems.stream()
+                .map(Item::title)
+                .filter(StringUtils::hasText)
+                .collect(Collectors.toCollection(HashSet::new));
+        try {
+            String existingXml = rssLoader.loadFromFile(getAutomatedGroupRssFilepath());
+            if (!StringUtils.hasText(existingXml)) {
+                return merged;
+            }
+            SyndFeed existingFeed = FeedUtils.getFeed(existingXml);
+            for (SyndEntry entry : FeedUtils.getEntries(existingFeed)) {
+                String guid = FeedUtils.getUri(entry);
+                String title = FeedUtils.getTitle(entry);
+                if ((StringUtils.hasText(guid) && existingGuids.contains(guid))
+                        || (StringUtils.hasText(title) && existingTitles.contains(title))) {
+                    continue;
+                }
+                String link = FeedUtils.getLink(entry);
+                if (!StringUtils.hasText(title) || !StringUtils.hasText(link)) {
+                    continue;
+                }
+                List<SyndEnclosure> enclosures = FeedUtils.getEnclosures(entry);
+                Enclosure enclosure;
+                if (!CollectionUtils.isEmpty(enclosures) && StringUtils.hasText(enclosures.getFirst().getUrl())) {
+                    SyndEnclosure first = enclosures.getFirst();
+                    enclosure = new Enclosure(first.getUrl(), first.getLength(), first.getType());
+                } else {
+                    enclosure = new Enclosure(link, 0L, null);
+                }
+                merged.add(new Item(title, link, FeedUtils.getPublishedDate(entry), guid, enclosure, null, 0, 0, null));
+                if (StringUtils.hasText(guid)) {
+                    existingGuids.add(guid);
+                }
+                existingTitles.add(title);
+            }
+        } catch (Exception e) {
+            log.warn("读取现有自动分组 RSS 合并旧条目失败，仅写入健康源结果", e);
+        }
+        return merged;
+    }
+
+    /**
+     * 解析一批 RSS 条目，返回匹配到的 Item 列表与解析失败条数
+     */
+    private ParseBatchResult parseEntries(List<SyndEntry> entryList, List<Series> monitoredSeries, Map<String, Series> seriesCache) {
         List<Item> items = new ArrayList<>();
+        int failedCount = 0;
         for (SyndEntry entry : entryList) {
             String title = FeedUtils.getTitle(entry);
             try {
@@ -138,6 +219,7 @@ public class RawParserServiceImpl implements IRawParserService {
                         if (item != null) {
                             items.add(item);
                             matched = true;
+                            break;
                         }
                     }
                 }
@@ -155,37 +237,43 @@ public class RawParserServiceImpl implements IRawParserService {
                             if (item != null) {
                                 items.add(item);
                                 matched = true;
+                                break;
                             }
                         }
                     }
                 }
 
-                // 模糊匹配（仅在精确匹配全部失败时）
+                // 模糊匹配（仅在精确匹配全部失败时，择优取最高分剧集，避免一条种子同时命中多部剧）
                 if (!matched) {
+                    Series bestSeries = null;
+                    int bestScore = 0;
+                    boolean matchedByAlias = false;
                     for (Series series : monitoredSeries) {
-                        // 模糊匹配 title
-                        if (this.similarTitle(episodeName, series.title())) {
-                            log.info("模糊匹配剧集: {}, 通过种子标题解析出的信息为: {}", series.title(), episode);
-                            Item item = this.parseEntry(entry, series, episode, seriesCache);
-                            if (item != null) {
-                                items.add(item);
-                                matched = true;
-                            }
-                            continue;
+                        int titleScore = this.bestSimilarScore(episodeName, series.title());
+                        if (titleScore > bestScore) {
+                            bestScore = titleScore;
+                            bestSeries = series;
+                            matchedByAlias = false;
                         }
-                        // 模糊匹配别名
                         List<FindAliasTitle.Title> aliasTitleList = this.sonarrIdTitleMap.get(series.id());
                         if (aliasTitleList != null) {
                             String[] aliasTitles = aliasTitleList.stream()
                                     .map(FindAliasTitle.Title::title).toArray(String[]::new);
-                            if (this.similarTitle(episodeName, aliasTitles)) {
-                                log.info("别名模糊匹配剧集: {}, 通过种子标题解析出的信息为: {}", series.title(), episode);
-                                Item item = this.parseEntry(entry, series, episode, seriesCache);
-                                if (item != null) {
-                                    items.add(item);
-                                    matched = true;
-                                }
+                            int aliasScore = this.bestSimilarScore(episodeName, aliasTitles);
+                            if (aliasScore > bestScore) {
+                                bestScore = aliasScore;
+                                bestSeries = series;
+                                matchedByAlias = true;
                             }
+                        }
+                    }
+                    if (bestSeries != null) {
+                        log.info("{}模糊匹配剧集: {} (score={}), 通过种子标题解析出的信息为: {}",
+                                matchedByAlias ? "别名" : "", bestSeries.title(), bestScore, episode);
+                        Item item = this.parseEntry(entry, bestSeries, episode, seriesCache);
+                        if (item != null) {
+                            items.add(item);
+                            matched = true;
                         }
                     }
                 }
@@ -195,13 +283,15 @@ public class RawParserServiceImpl implements IRawParserService {
                 }
 
             } catch (ParseTitleException e) {
+                // 非标准/公告类标题无法解析属于正常情况，不计入意外异常失败数
                 log.error("解析标题失败: {}", title);
             } catch (Exception e) {
+                failedCount++;
                 // 单个条目解析失败不影响后续条目
                 log.warn("处理条目 [{}] 失败，跳过", title, e);
             }
         }
-        return items;
+        return new ParseBatchResult(items, failedCount);
     }
 
     /**
@@ -216,31 +306,28 @@ public class RawParserServiceImpl implements IRawParserService {
         Map<GroupKey, List<Item>> groupedItems = items.stream()
                 .collect(Collectors.groupingBy(item -> new GroupKey(item.seriesId(), item.seasonNum(), item.episodeNum())));
 
-        List<String> sources = SOURCE_WEIGHT_MAP.keySet().stream().toList();
         for (Map.Entry<GroupKey, List<Item>> entry : groupedItems.entrySet()) {
             List<Item> seriesItems = entry.getValue();
 
-            // 按源优先级过滤
+            // 按源优先级过滤：同时命中多个关键字时取最高优先级（权重最小）
             Optional<Item> highestPriorityItem = seriesItems.stream()
                     .filter(item -> Objects.nonNull(item.source()))
                     .min(Comparator.comparingInt(item -> {
-                        Optional<String> optionalSource = sources.stream()
-                                .filter(s -> item.source().toUpperCase().contains(s)).findAny();
-                        if (optionalSource.isPresent()) {
-                            return SOURCE_WEIGHT_MAP.get(optionalSource.get());
-                        } else {
-                            // 如果源不在优先级中，返回最大值，表示最低优先级
-                            return Integer.MAX_VALUE;
-                        }
+                        String upperSource = item.source().toUpperCase(Locale.ROOT);
+                        return SOURCE_WEIGHT_MAP.entrySet().stream()
+                                .filter(e -> upperSource.contains(e.getKey()))
+                                .mapToInt(Map.Entry::getValue)
+                                .min()
+                                .orElse(Integer.MAX_VALUE);
                     }));
 
             if (highestPriorityItem.isPresent()) {
                 filteredItems.add(highestPriorityItem.get());
             } else {
-                // 来到这里，说明来源为空，选择第一个发布时间最晚的
+                // 来到这里，说明来源为空，选择发布时间最晚的（null 安全）
                 seriesItems.stream()
                         .filter(item -> Objects.isNull(item.source()))
-                        .max(Comparator.comparing(Item::pubDate))
+                        .max(Comparator.comparing(Item::pubDate, Comparator.nullsFirst(Comparator.naturalOrder())))
                         .ifPresent(filteredItems::add);
             }
         }
@@ -250,9 +337,10 @@ public class RawParserServiceImpl implements IRawParserService {
 
     private Optional<SonarrIdAliasTitle> getSonarrIdAliasTitle(Series series) {
         Optional<FindById.TvResult> tvResultOp = Optional.empty();
-        if (Objects.nonNull(series.imdbId())) {
+        if (StringUtils.hasText(series.imdbId())) {
             tvResultOp = theMovieDbApi.findByImdbId(series.imdbId());
-        } else if (Objects.nonNull(series.tvdbId())) {
+        }
+        if (tvResultOp.isEmpty() && Objects.nonNull(series.tvdbId())) {
             tvResultOp = theMovieDbApi.findByTvdbId(String.valueOf(series.tvdbId()));
         }
 
@@ -267,56 +355,57 @@ public class RawParserServiceImpl implements IRawParserService {
     }
 
     private synchronized void cachedSonarrIdTitleMap(List<Series> monitoredSeries) {
-        try {
-            // 加载缓存文件
-            SonarrIdAliasTitleCached cached = null;
-            Path cachePath = Paths.get(SONARR_ID_ALIAS_TITLE_CACHED_FILE_PATH);
-            if (Files.exists(cachePath)) {
+        // 加载缓存文件（文件损坏时按缓存失效重建，不阻断主流程）
+        SonarrIdAliasTitleCached cached = null;
+        Path cachePath = Paths.get(SONARR_ID_ALIAS_TITLE_CACHED_FILE_PATH);
+        if (Files.exists(cachePath)) {
+            try {
                 String json = Files.readString(cachePath, StandardCharsets.UTF_8);
                 cached = JacksonUtils.tryParse(() ->
                         JacksonUtils.getObjectMapper().readValue(json, SonarrIdAliasTitleCached.class));
+            } catch (Exception e) {
+                log.warn("解析 Sonarr 别名缓存文件失败，将重新拉取重建缓存", e);
             }
+        }
 
-            // 判断缓存是否有效（存在且未过期）
-            boolean cacheValid = cached != null
-                    && cached.timestamp().plusSeconds(DEFAULT_VALID_SECONDS).isAfter(Instant.now());
+        // 判断缓存是否有效（存在且未过期）
+        boolean cacheValid = cached != null
+                && cached.timestamp() != null
+                && cached.titles() != null
+                && cached.timestamp().plusSeconds(DEFAULT_VALID_SECONDS).isAfter(Instant.now());
 
-            Map<String, List<FindAliasTitle.Title>> cachedMap = Collections.emptyMap();
-            if (cacheValid) {
-                cachedMap = cached.titles().stream()
-                        .filter(t -> Objects.nonNull(t.titles))
-                        .collect(Collectors.toMap(SonarrIdAliasTitle::sonarrId, SonarrIdAliasTitle::titles, (v1, _) -> v1));
+        Map<String, List<FindAliasTitle.Title>> cachedMap = Collections.emptyMap();
+        if (cacheValid) {
+            cachedMap = cached.titles().stream()
+                    .filter(t -> Objects.nonNull(t.titles))
+                    .collect(Collectors.toMap(SonarrIdAliasTitle::sonarrId, SonarrIdAliasTitle::titles, (v1, _) -> v1));
+        }
+
+        List<SonarrIdAliasTitle> newTitles = new ArrayList<>();
+        boolean needWrite = !cacheValid;
+
+        for (Series series : monitoredSeries) {
+            if (cacheValid && cachedMap.containsKey(series.id())) {
+                // 使用缓存
+                List<FindAliasTitle.Title> titleList = cachedMap.get(series.id());
+                sonarrIdTitleMap.put(series.id(), titleList);
+                newTitles.add(new SonarrIdAliasTitle(series.id(), titleList));
+            } else {
+                // 从 TheMovieDB 获取
+                Optional<SonarrIdAliasTitle> sonarrIdAliasTitle = this.getSonarrIdAliasTitle(series);
+                List<FindAliasTitle.Title> titleList = sonarrIdAliasTitle
+                        .map(SonarrIdAliasTitle::titles)
+                        .orElse(Collections.emptyList());
+                sonarrIdTitleMap.put(series.id(), titleList);
+                newTitles.add(new SonarrIdAliasTitle(series.id(), titleList));
+                needWrite = true;
             }
+        }
 
-            List<SonarrIdAliasTitle> newTitles = new ArrayList<>();
-            boolean needWrite = !cacheValid;
-
-            for (Series series : monitoredSeries) {
-                if (cacheValid && cachedMap.containsKey(series.id())) {
-                    // 使用缓存
-                    List<FindAliasTitle.Title> titleList = cachedMap.get(series.id());
-                    sonarrIdTitleMap.put(series.id(), titleList);
-                    newTitles.add(new SonarrIdAliasTitle(series.id(), titleList));
-                } else {
-                    // 从 TheMovieDB 获取
-                    Optional<SonarrIdAliasTitle> sonarrIdAliasTitle = this.getSonarrIdAliasTitle(series);
-                    List<FindAliasTitle.Title> titleList = sonarrIdAliasTitle
-                            .map(SonarrIdAliasTitle::titles)
-                            .orElse(Collections.emptyList());
-                    sonarrIdTitleMap.put(series.id(), titleList);
-                    newTitles.add(new SonarrIdAliasTitle(series.id(), titleList));
-                    needWrite = true;
-                }
-            }
-
-            // 缓存无效或有新增数据时，写入缓存文件
-            if (needWrite) {
-                SonarrIdAliasTitleCached newCached = new SonarrIdAliasTitleCached(newTitles, Instant.now());
-                this.writeCacheFile(newCached);
-            }
-        } catch (IOException e) {
-            log.error("读取 Sonarr ID 和别名标题缓存文件失败", e);
-            throw new RuntimeException(e);
+        // 缓存无效或有新增数据时，写入缓存文件
+        if (needWrite) {
+            SonarrIdAliasTitleCached newCached = new SonarrIdAliasTitleCached(newTitles, Instant.now());
+            this.writeCacheFile(newCached);
         }
     }
 
@@ -344,16 +433,22 @@ public class RawParserServiceImpl implements IRawParserService {
         return false;
     }
 
-    private boolean similarTitle(String title, String... titles) {
+    private int bestSimilarScore(String title, String... titles) {
         if (Objects.isNull(title) || Objects.isNull(titles)) {
-            return false;
+            return 0;
         }
+        String lowerTitle = title.toLowerCase(Locale.ROOT);
+        int best = 0;
         for (String t : titles) {
-            if (FuzzUtil.isSimilar(title.toLowerCase(), t.toLowerCase())) {
-                return true;
+            if (Objects.isNull(t)) {
+                continue;
+            }
+            int score = FuzzUtil.scoreIfSimilar(lowerTitle, t.toLowerCase(Locale.ROOT));
+            if (score > best) {
+                best = score;
             }
         }
-        return false;
+        return best;
     }
 
     /**
@@ -399,7 +494,7 @@ public class RawParserServiceImpl implements IRawParserService {
             return null;
         }
 
-        Date pubDate = resolvePubDateUtil.resolvePubDate(entry, link);
+        Date pubDate = resolvePubDateUtil.resolvePubDate(entry);
 
         List<SyndEnclosure> enclosures = FeedUtils.getEnclosures(entry);
         SyndEnclosure first = null;
@@ -422,14 +517,21 @@ public class RawParserServiceImpl implements IRawParserService {
     }
 
     /**
-     * 获取 Sonarr 中监控的剧集列表
+     * 获取 Sonarr 中监控的剧集列表；Sonarr 不可用时返回 null（区别于 0 个监控剧集的空列表）
      */
     private List<Series> getMonitoredSeries() {
         List<Series> seriesList = sonarrV3Api.getSeriesList();
-        if (CollectionUtils.isEmpty(seriesList)) {
+        if (Objects.isNull(seriesList)) {
+            return null;
+        }
+        if (seriesList.isEmpty()) {
             return Collections.emptyList();
         }
         return seriesList.stream().filter(Series::monitored).collect(Collectors.toList());
+    }
+
+    private record ParseBatchResult(List<Item> items, int failedCount) {
+
     }
 
     /**

@@ -188,10 +188,10 @@
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                         </exclude>
-                        <path>
+                        <exclude>
                             <groupId>org.mapstruct</groupId>
                             <artifactId>mapstruct-processor</artifactId>
-                        </path>
+                        </exclude>
                     </excludes>
                 </configuration>
             </plugin>

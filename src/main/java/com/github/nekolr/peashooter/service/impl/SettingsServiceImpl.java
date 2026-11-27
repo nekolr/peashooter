@@ -10,10 +10,12 @@ import com.github.nekolr.peashooter.controller.cmd.settings.*;
 import com.github.nekolr.peashooter.service.ISettingsService;
 import com.github.nekolr.peashooter.util.RandomUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Objects;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SettingsServiceImpl implements ISettingsService {
@@ -24,13 +26,23 @@ public class SettingsServiceImpl implements ISettingsService {
 
     @Override
     public boolean testSonarr() {
-        Status status = sonarrV3Api.getStatus();
-        return Objects.nonNull(status);
+        try {
+            Status status = sonarrV3Api.getStatus();
+            return Objects.nonNull(status);
+        } catch (Exception e) {
+            log.warn("测试 Sonarr 连接失败: {}", e.getMessage());
+            return false;
+        }
     }
 
     @Override
     public boolean testQb() {
-        return qBittorrentApi.getAppVersion().isPresent();
+        try {
+            return qBittorrentApi.getAppVersion().isPresent();
+        } catch (Exception e) {
+            log.warn("测试 qBittorrent 连接失败: {}", e.getMessage());
+            return false;
+        }
     }
 
     @Override

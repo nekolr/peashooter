@@ -59,9 +59,9 @@ public class GroupController {
             return;
         }
         try {
-            OutputStream out = resp.getOutputStream();
             resp.setContentType(MediaType.APPLICATION_RSS_XML_VALUE);
             resp.setCharacterEncoding(CHARSET);
+            OutputStream out = resp.getOutputStream();
             StreamUtils.copy(rss, Charset.forName(CHARSET), out);
         } catch (IOException e) {
             throw new RuntimeException(e);
@@ -75,9 +75,9 @@ public class GroupController {
     public void getAllGroupRss(HttpServletResponse resp) {
         String rss = groupService.getAllRss();
         try {
-            OutputStream out = resp.getOutputStream();
             resp.setContentType(MediaType.APPLICATION_RSS_XML_VALUE);
             resp.setCharacterEncoding(CHARSET);
+            OutputStream out = resp.getOutputStream();
             StreamUtils.copy(rss, Charset.forName(CHARSET), out);
         } catch (IOException e) {
             throw new RuntimeException(e);

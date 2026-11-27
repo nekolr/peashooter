@@ -56,9 +56,9 @@ public class NewznabController {
             default -> newznabService.getError(202, "No such function");
         };
 
-        OutputStream out = resp.getOutputStream();
         resp.setContentType(MediaType.APPLICATION_XML_VALUE);
         resp.setCharacterEncoding(CHARSET);
+        OutputStream out = resp.getOutputStream();
         StreamUtils.copy(xml, Charset.forName(CHARSET), out);
     }
 

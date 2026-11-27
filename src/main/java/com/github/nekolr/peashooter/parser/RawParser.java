@@ -22,9 +22,9 @@ public class RawParser {
 
     /**
      * 干扰信息正则表达式
-     * 例如：新番、五月番等
+     * 例如：新番、五月番、04月番等
      */
-    private static final Pattern INTERFERENCE_PATTERN1 = Pattern.compile("新番|月?番");
+    private static final Pattern INTERFERENCE_PATTERN1 = Pattern.compile("新番|月番");
 
     /**
      * 干扰信息字符串
@@ -49,7 +49,7 @@ public class RawParser {
     /**
      * 英文字符正则表达式
      */
-    private static final Pattern ENGLISH_PATTERN = Pattern.compile("[aA-zZ]{1}");
+    private static final Pattern ENGLISH_PATTERN = Pattern.compile("[a-zA-Z]");
 
     /**
      * 视频分辨率正则表达式
@@ -165,8 +165,8 @@ public class RawParser {
 
         Matcher interferenceMatcher = INTERFERENCE_PATTERN1.matcher(nameSeasonInfo);
         if (interferenceMatcher.find()) {
-            // 如果标题中包含干扰信息（如新番、几月番等），则去掉字符串开头到“新番”及其后一个字符的所有内容
-            nameSeason = nameSeasonInfo.replaceAll(".*新番.", "");
+            // 如果标题中包含干扰信息（如新番、几月番等），则去掉字符串开头到“新番/月番”及其后一个字符的所有内容
+            nameSeason = nameSeasonInfo.replaceAll(".*(?:新番|月番).", "");
         } else {
             // 去掉标题开头的括号及括号里的内容，即去掉发布组信息
             nameSeason = nameSeasonInfo.replaceAll("^[^]】]*[]】]", "").strip();
@@ -230,9 +230,12 @@ public class RawParser {
 
         if (splitNames.length == 1) {
             if (rawName.contains("_")) {
-                splitNames = rawName.split("_");
+                splitNames = removeBlank(rawName.split("_"));
             } else if (rawName.contains(" - ")) {
-                splitNames = rawName.split("-");
+                splitNames = removeBlank(rawName.split("-"));
+            }
+            if (splitNames.length == 0) {
+                return new Name(rawName, splitNames);
             }
         }
 
@@ -296,6 +299,9 @@ public class RawParser {
      * 解析标题
      */
     public static Episode parse(String title) {
+        if (title == null || title.isBlank()) {
+            throw new ParseTitleException("无法解析标题: " + title);
+        }
         // 预处理标题
         String preProcessedTitle = preProcess(title);
         // 获取发布组

@@ -21,6 +21,8 @@ import java.text.MessageFormat;
 import java.util.Collections;
 import java.util.List;
 
+import static com.github.nekolr.peashooter.constant.Peashooter.normalizeBaseUrl;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -29,6 +31,9 @@ public class SonarrV3Client implements SonarrV3Api {
     private final SettingsManager settingsManager;
     private final RestClient defaultRestClient;
 
+    private String sonarrBaseUrl() {
+        return normalizeBaseUrl(settingsManager.get().getSonarr().getUrl());
+    }
 
     @Override
     public Boolean addRssIndexer(AddRssIndexer indexer) {
@@ -38,17 +43,19 @@ public class SonarrV3Client implements SonarrV3Api {
                 JacksonUtils.getObjectMapper().writeValueAsString(indexer));
 
         ResponseEntity<String> response = defaultRestClient.post()
-                .uri(settingsManager.get().getSonarr().getUrl() + ADD_INDEXER_URI)
+                .uri(sonarrBaseUrl() + ADD_INDEXER_URI)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
                 .toEntity(String.class);
 
         if (response.getStatusCode() == HttpStatus.CREATED) {
             return Boolean.TRUE;
         } else {
-            log.info("请求添加 Indexer 失败：{}", response.getBody());
+            log.warn("请求添加 Indexer 失败，status: {}, body: {}", response.getStatusCode(), response.getBody());
             return Boolean.FALSE;
         }
     }
@@ -61,7 +68,7 @@ public class SonarrV3Client implements SonarrV3Api {
                 JacksonUtils.getObjectMapper().writeValueAsString(indexer));
 
         ResponseEntity<String> response = defaultRestClient.post()
-                .uri(settingsManager.get().getSonarr().getUrl() + ADD_INDEXER_URI)
+                .uri(sonarrBaseUrl() + ADD_INDEXER_URI)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
@@ -87,7 +94,7 @@ public class SonarrV3Client implements SonarrV3Api {
                 JacksonUtils.getObjectMapper().writeValueAsString(indexer));
 
         ResponseEntity<String> response = defaultRestClient.put()
-                .uri(settingsManager.get().getSonarr().getUrl() + UPDATE_INDEXER_URI + indexer.getId())
+                .uri(sonarrBaseUrl() + UPDATE_INDEXER_URI + indexer.getId())
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
@@ -110,7 +117,7 @@ public class SonarrV3Client implements SonarrV3Api {
         String apiKey = settingsManager.get().getSonarr().getApiKey();
 
         ResponseEntity<String> response = defaultRestClient.get()
-                .uri(settingsManager.get().getSonarr().getUrl() + GET_INDEXER_URI)
+                .uri(sonarrBaseUrl() + GET_INDEXER_URI)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .retrieve()
                 // 不把 4xx/5xx 转为异常，由下方统一处理并带上响应体
@@ -134,18 +141,22 @@ public class SonarrV3Client implements SonarrV3Api {
         String apiKey = settingsManager.get().getSonarr().getApiKey();
 
         ResponseEntity<String> response = defaultRestClient.get()
-                .uri(settingsManager.get().getSonarr().getUrl() + GET_NOTIFICATION_URI)
+                .uri(sonarrBaseUrl() + GET_NOTIFICATION_URI)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() != HttpStatus.OK) {
-            return Collections.emptyList();
+        if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
+            throw new BusinessException(HttpStatus.BAD_GATEWAY, "获取 Sonarr 通知列表失败：status=" + response.getStatusCode()
+                    + "，body=" + response.getBody());
         }
 
-        return JacksonUtils.tryParse(() ->
+        List<Notification> notifications = JacksonUtils.tryParse(() ->
                 JacksonUtils.getObjectMapper().readValue(response.getBody(),
                         JacksonUtils.getObjectMapper().getTypeFactory().constructCollectionType(List.class, Notification.class)));
+        return notifications == null ? Collections.emptyList() : notifications;
     }
 
     @Override
@@ -154,17 +165,41 @@ public class SonarrV3Client implements SonarrV3Api {
                 JacksonUtils.getObjectMapper().writeValueAsString(notification));
 
         ResponseEntity<String> response = defaultRestClient.post()
-                .uri(settingsManager.get().getSonarr().getUrl() + ADD_NOTIFICATION_URI)
+                .uri(sonarrBaseUrl() + ADD_NOTIFICATION_URI)
                 .header(X_API_KEY_HEADER_NAME, settingsManager.get().getSonarr().getApiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(requestBody)
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() == HttpStatus.CREATED) {
+        if (response.getStatusCode().is2xxSuccessful()) {
             log.info("成功添加 Sonarr Webhook 通知：{}", notification.getName());
         } else {
-            log.info("请求添加 Webhook 通知失败：{}", response.getBody());
+            log.warn("请求添加 Webhook 通知失败，status: {}, body: {}", response.getStatusCode(), response.getBody());
+        }
+    }
+
+    @Override
+    public void updateWebhookNotification(AddWebhookNotification notification) {
+        String requestBody = JacksonUtils.tryParse(() ->
+                JacksonUtils.getObjectMapper().writeValueAsString(notification));
+
+        ResponseEntity<String> response = defaultRestClient.put()
+                .uri(sonarrBaseUrl() + UPDATE_NOTIFICATION_URI + notification.getId())
+                .header(X_API_KEY_HEADER_NAME, settingsManager.get().getSonarr().getApiKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(requestBody)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
+                .toEntity(String.class);
+
+        if (response.getStatusCode().is2xxSuccessful()) {
+            log.info("成功更新 Sonarr Webhook 通知：{}", notification.getName());
+        } else {
+            log.warn("请求更新 Webhook 通知失败，status: {}, body: {}", response.getStatusCode(), response.getBody());
         }
     }
 
@@ -173,12 +208,15 @@ public class SonarrV3Client implements SonarrV3Api {
         String apiKey = settingsManager.get().getSonarr().getApiKey();
 
         ResponseEntity<String> response = defaultRestClient.get()
-                .uri(settingsManager.get().getSonarr().getUrl() + GET_STATUS_URI)
+                .uri(sonarrBaseUrl() + GET_STATUS_URI)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() != HttpStatus.OK) {
+        if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
+            log.warn("获取 Sonarr 状态失败，status: {}, body: {}", response.getStatusCode(), response.getBody());
             return null;
         }
 
@@ -189,15 +227,18 @@ public class SonarrV3Client implements SonarrV3Api {
     @Override
     public List<Series> getSeriesList() {
         String apiKey = settingsManager.get().getSonarr().getApiKey();
-        String url = settingsManager.get().getSonarr().getUrl() + GET_SERIES_LIST_URI;
+        String url = sonarrBaseUrl() + GET_SERIES_LIST_URI;
 
         ResponseEntity<String> response = defaultRestClient.get()
                 .uri(url)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() != HttpStatus.OK) {
+        if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
+            log.warn("获取 Sonarr 剧集列表失败，status: {}, body: {}", response.getStatusCode(), response.getBody());
             return null;
         }
 
@@ -212,7 +253,7 @@ public class SonarrV3Client implements SonarrV3Api {
         String uri = MessageFormat.format(GET_SERIES_URI, id);
 
         return defaultRestClient.get()
-                .uri(settingsManager.get().getSonarr().getUrl() + uri)
+                .uri(sonarrBaseUrl() + uri)
                 .header(X_API_KEY_HEADER_NAME, apiKey)
                 .exchange((_, response) -> {
                     if (response.getStatusCode() != HttpStatus.OK) {

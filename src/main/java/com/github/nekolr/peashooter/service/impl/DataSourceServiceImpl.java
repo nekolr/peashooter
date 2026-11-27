@@ -212,20 +212,28 @@ public class DataSourceServiceImpl implements IDataSourceService {
         }
         int count = 0;
         Matcher matcher = cmd.matcher();
+        if (Objects.isNull(matcher) || !StringUtils.hasText(matcher.regexp())) {
+            throw new IllegalArgumentException("匹配器正则表达式不能为空");
+        }
         Integer season = matcher.season();
         Integer episodeOffset = matcher.episodeOffset();
+        int offset = Objects.requireNonNullElse(matcher.offset(), 0);
         Pattern pattern = Pattern.compile(matcher.regexp());
         List<MatchResultVo> matchResultVoList = new ArrayList<>();
         for (ItemTitleVo itemTitleVo : itemTitleVos) {
-            java.util.regex.Matcher m = pattern.matcher(itemTitleVo.title());
-            if (m.find(matcher.offset())) {
+            String originTitle = itemTitleVo.title();
+            if (Objects.isNull(originTitle) || offset < 0 || offset > originTitle.length()) {
+                continue;
+            }
+            java.util.regex.Matcher m = pattern.matcher(originTitle);
+            if (m.find(offset)) {
                 String episodeNumStr = m.group(EPISODE_NUM_GROUP_NAME);
                 // 校正后的集数
                 int adjustedEpisodeNum = Integer.parseInt(episodeNumStr) + (episodeOffset != null ? episodeOffset : 0);
                 String episodeNum = FillUpZeroUtil.fill(String.valueOf(adjustedEpisodeNum));
                 // 格式化后的集标题
                 String newTitle = EpisodeTitleUtil.formatEpisodeTitle(cmd.seriesTitle(), season, episodeNum, cmd.language(), cmd.quality());
-                matchResultVoList.add(new MatchResultVo(++count, itemTitleVo.title(), newTitle, episodeNum));
+                matchResultVoList.add(new MatchResultVo(++count, originTitle, newTitle, episodeNum));
             }
         }
         return matchResultVoList;

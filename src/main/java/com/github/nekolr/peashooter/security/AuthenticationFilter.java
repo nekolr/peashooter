@@ -110,14 +110,7 @@ public class AuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
             // 使用 ScopedValue 在整个过滤器链执行期间绑定用户信息
-            contextHolder.runWithUsername(userInfoDto.username(), () -> {
-                try {
-                    chain.doFilter(request, response);
-                } catch (IOException | ServletException e) {
-                    log.error("Error processing filter chain", e);
-                    throw new RuntimeException(e);
-                }
-            });
+            runChainWithUsername(userInfoDto.username(), request, response, chain);
             return;
         }
 
@@ -129,20 +122,27 @@ public class AuthenticationFilter extends OncePerRequestFilter {
             UserInfoDto userInfoDto = userService.findByUsername(username);
             if (Objects.nonNull(userInfoDto)) {
                 // 使用 ScopedValue 在整个过滤器链执行期间绑定用户信息
-                contextHolder.runWithUsername(userInfoDto.username(), () -> {
-                    try {
-                        chain.doFilter(request, response);
-                    } catch (IOException | ServletException e) {
-                        log.error("Error processing filter chain", e);
-                        throw new RuntimeException(e);
-                    }
-                });
+                runChainWithUsername(userInfoDto.username(), request, response, chain);
             } else {
                 sendUnauthorizedResponse(request, response);
             }
         } else {
             log.debug("no valid JWT token found, uri: {}", requestURI);
             sendUnauthorizedResponse(request, response);
+        }
+    }
+
+    private void runChainWithUsername(String username, HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws IOException, ServletException {
+        try {
+            contextHolder.callWithUsername(username, () -> {
+                chain.doFilter(request, response);
+                return null;
+            });
+        } catch (IOException | ServletException | RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ServletException(e);
         }
     }
 

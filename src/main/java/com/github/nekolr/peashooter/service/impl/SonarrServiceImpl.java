@@ -54,7 +54,7 @@ public class SonarrServiceImpl implements ISonarrService {
     private final ISeriesNameService seriesNameService;
 
     @Override
-    @Cacheable(key = "'all'")
+    @Cacheable(key = "'all'", unless = "#result == null || #result.isEmpty()")
     public List<SeriesNameDto> getSeriesNameList() {
         List<Series> seriesList = sonarrV3Api.getSeriesList();
         if (CollectionUtils.isEmpty(seriesList)) {
@@ -70,7 +70,7 @@ public class SonarrServiceImpl implements ISonarrService {
 
     @Override
     @Caching(evict = {@CacheEvict(key = "'all'", beforeInvocation = true)},
-            cacheable = {@Cacheable(key = "'all'")})
+            cacheable = {@Cacheable(key = "'all'", unless = "#result == null || #result.isEmpty()")})
     public List<SeriesNameDto> refreshSeriesNameList() {
         tvdbIdMapCache.invalidateAll();
         List<Series> seriesList = sonarrV3Api.getSeriesList();
@@ -138,12 +138,14 @@ public class SonarrServiceImpl implements ISonarrService {
     }
 
     private Optional<FindById.TvResult> findTvById(Series series) {
-        if (Objects.nonNull(series.imdbId())) {
-            return theMovieDbApi.findByImdbId(series.imdbId());
-        } else if (Objects.nonNull(series.tvdbId())) {
-            return theMovieDbApi.findByTvdbId(String.valueOf(series.tvdbId()));
+        Optional<FindById.TvResult> result = Optional.empty();
+        if (StringUtils.hasText(series.imdbId())) {
+            result = theMovieDbApi.findByImdbId(series.imdbId());
         }
-        return Optional.empty();
+        if (result.isEmpty() && Objects.nonNull(series.tvdbId())) {
+            result = theMovieDbApi.findByTvdbId(String.valueOf(series.tvdbId()));
+        }
+        return result;
     }
 
     @Override
@@ -190,7 +192,8 @@ public class SonarrServiceImpl implements ISonarrService {
             return Boolean.FALSE;
         }
 
-        AddTorznabIndexer indexer = new AddTorznabIndexer(name, mappingUrl, NEWZNAB_API_PATH, apiKey);
+        String normalizedBaseUrl = normalizeBaseUrl(mappingUrl);
+        AddTorznabIndexer indexer = new AddTorznabIndexer(name, normalizedBaseUrl, NEWZNAB_API_PATH, apiKey);
         indexer.setupDefaultFields();
 
         // 同名索引器已存在时比较配置：一致跳过，不一致（映射地址或 api key 轮换后）则更新
@@ -198,7 +201,7 @@ public class SonarrServiceImpl implements ISonarrService {
                 .filter(i -> name.equals(i.name()))
                 .findFirst();
         if (existing.isPresent()) {
-            if (isConfigMatched(existing.get(), mappingUrl, apiKey)) {
+            if (isConfigMatched(existing.get(), normalizedBaseUrl, apiKey)) {
                 log.info("{} 已存在且配置一致，跳过更新", name);
                 return Boolean.TRUE;
             }
@@ -214,7 +217,7 @@ public class SonarrServiceImpl implements ISonarrService {
      * 检查已有索引器的 baseUrl / apiKey 是否与当前配置一致
      */
     private boolean isConfigMatched(Indexer existing, String mappingUrl, String apiKey) {
-        return Objects.equals(getFieldValue(existing, "baseUrl"), mappingUrl)
+        return Objects.equals(normalizeBaseUrl(getFieldValue(existing, "baseUrl")), normalizeBaseUrl(mappingUrl))
                 && Objects.equals(getFieldValue(existing, "apiKey"), apiKey);
     }
 
@@ -240,23 +243,19 @@ public class SonarrServiceImpl implements ISonarrService {
             return;
         }
 
-        String webhookUrl = getWebhookUrl(mappingUrl);
+        String expectedWebhookUrl = getWebhookUrl(mappingUrl) + "?" + API_KEY_PARAM + "=" + apiKey;
 
         List<Notification> existingNotifications = sonarrV3Api.getNotifications();
-        boolean webhookExists = existingNotifications.stream()
-                .anyMatch(n -> ON_GRAB_WEBHOOK_NAME.equals(n.name()));
-
-        if (webhookExists) {
-            log.info("{} 已存在，跳过创建", ON_GRAB_WEBHOOK_NAME);
-            return;
-        }
+        Optional<Notification> existingWebhook = existingNotifications.stream()
+                .filter(n -> ON_GRAB_WEBHOOK_NAME.equals(n.name()))
+                .findFirst();
 
         List<NotificationField> fields = List.of(
                 new NotificationField(
                         "url",
                         "Webhook URL",
                         null,
-                        webhookUrl + "?" + API_KEY_PARAM + "=" + apiKey,
+                        expectedWebhookUrl,
                         "url",
                         false,
                         null,
@@ -284,7 +283,32 @@ public class SonarrServiceImpl implements ISonarrService {
         notification.setImplementation("Webhook");
         notification.setConfigContract("WebhookSettings");
 
+        if (existingWebhook.isPresent()) {
+            String currentUrl = getNotificationFieldValue(existingWebhook.get(), "url");
+            if (Objects.equals(currentUrl, expectedWebhookUrl)) {
+                log.info("{} 已存在且配置一致，跳过更新", ON_GRAB_WEBHOOK_NAME);
+                return;
+            }
+            log.info("{} 已存在但配置不一致，更新 Webhook 通知", ON_GRAB_WEBHOOK_NAME);
+            notification.setId(existingWebhook.get().id());
+            sonarrV3Api.updateWebhookNotification(notification);
+            return;
+        }
+
         sonarrV3Api.addWebhookNotification(notification);
+    }
+
+    private String getNotificationFieldValue(Notification notification, String fieldName) {
+        if (Objects.isNull(notification) || CollectionUtils.isEmpty(notification.fields())) {
+            return null;
+        }
+        return notification.fields().stream()
+                .filter(field -> fieldName.equals(field.name()))
+                .map(Notification.Field::value)
+                .filter(Objects::nonNull)
+                .map(String::valueOf)
+                .findFirst()
+                .orElse(null);
     }
 
     private String getWebhookUrl(String mappingUrl) {

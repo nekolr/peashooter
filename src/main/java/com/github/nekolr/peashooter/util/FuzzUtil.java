@@ -40,4 +40,12 @@ public class FuzzUtil {
     public static boolean isSimilar(String str1, String str2) {
         return score(str1, str2) >= SIMILARITY_THRESHOLD;
     }
+
+    /**
+     * 计算相似度并在达到阈值时返回得分，否则返回 0（避免调用方重复计算）
+     */
+    public static int scoreIfSimilar(String str1, String str2) {
+        int s = score(str1, str2);
+        return s >= SIMILARITY_THRESHOLD ? s : 0;
+    }
 }

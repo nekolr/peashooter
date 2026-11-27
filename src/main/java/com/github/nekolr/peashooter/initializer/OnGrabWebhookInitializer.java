@@ -16,6 +16,10 @@ public class OnGrabWebhookInitializer {
 
     @EventListener(ApplicationReadyEvent.class)
     public void setupOnGrabWebhook() {
-        sonarrService.setupOnGrabWebhook();
+        try {
+            sonarrService.setupOnGrabWebhook();
+        } catch (Exception e) {
+            log.warn("初始化 Sonarr OnGrab Webhook 失败，将在下次启动时重试: {}", e.getMessage());
+        }
     }
 }

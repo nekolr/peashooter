@@ -11,8 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import static com.github.nekolr.peashooter.constant.Peashooter.MI_KAN_URL;
-
 @Component
 public class ResolvePubDateUtil {
 
@@ -24,14 +22,13 @@ public class ResolvePubDateUtil {
     }
 
     /**
-     * 根据链接解析发布时间
+     * 解析发布时间：直接按 XML 结构优先探测 {@code <torrent><pubDate>} 扩展节点，缺失或无法解析时回退到标准 {@code <pubDate>}。
+     * <p>
+     * 刻意不通过硬编码域名（如 mikanani.me）区分来源，以兼容蜜柑镜像站（如 mikanime.tv）或自建反代地址。
      */
-    public Date resolvePubDate(SyndEntry entry, String link) {
-        if (link.contains(MI_KAN_URL)) {
-            return resolverMap.get(PubDateType.MI_KAN.getType()).resolver(entry);
-        } else {
-            return resolverMap.get(PubDateType.DEFAULT.getType()).resolver(entry);
-        }
+    public Date resolvePubDate(SyndEntry entry) {
+        Date date = resolverMap.get(PubDateType.MI_KAN.getType()).resolver(entry);
+        return date != null ? date : resolverMap.get(PubDateType.DEFAULT.getType()).resolver(entry);
     }
 
 }

@@ -27,9 +27,9 @@ public class MiKanPubDateResolver implements PubDateResolver {
             try {
                 return DateUtils.parse(pubDateStr, DateTimeFormatter.ISO_DATE_TIME);
             } catch (DateTimeParseException e) {
-                log.warn("解析 MiKan pubDate 失败: {}，回退使用条目发布时间", pubDateStr);
+                log.warn("解析 MiKan pubDate 失败: {}，将交由默认解析器回退处理", pubDateStr);
             }
         }
-        return FeedUtils.getPublishedDate(entry);
+        return null;
     }
 }

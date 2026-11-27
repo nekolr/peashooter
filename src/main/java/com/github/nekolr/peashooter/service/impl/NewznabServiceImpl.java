@@ -97,8 +97,13 @@ public class NewznabServiceImpl implements INewznabService {
             stream = stream.filter(item -> item.title() != null && containsAll(item.title(), keywords));
         }
         if (hasTvdb) {
-            stream = stream.filter(item -> item.seriesId() != null
-                    && criteria.tvdbid().equals(String.valueOf(tvdbIdMap.get(item.seriesId()))));
+            stream = stream.filter(item -> {
+                if (item.seriesId() == null) {
+                    return false;
+                }
+                Long itemTvdbId = tvdbIdMap.get(item.seriesId());
+                return itemTvdbId != null && criteria.tvdbid().equals(String.valueOf(itemTvdbId));
+            });
         }
         if (Objects.nonNull(criteria.season())) {
             stream = stream.filter(item -> criteria.season().equals(item.season()));

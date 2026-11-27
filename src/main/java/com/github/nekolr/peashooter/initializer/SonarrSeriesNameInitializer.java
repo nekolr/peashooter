@@ -27,7 +27,11 @@ public class SonarrSeriesNameInitializer {
         if (!StringUtils.hasText(apiKey)) {
             log.warn("没有配置 TheMovieDb 的 ApiKey，初始化任务终止");
         } else {
-            sonarrService.refreshSeriesNameList();
+            try {
+                sonarrService.refreshSeriesNameList();
+            } catch (Exception e) {
+                log.warn("启动时同步 Sonarr 剧集名称失败，可稍后在页面手动刷新: {}", e.getMessage());
+            }
         }
     }
 }

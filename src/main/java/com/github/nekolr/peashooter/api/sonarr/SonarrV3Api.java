@@ -24,6 +24,8 @@ public interface SonarrV3Api {
 
     String ADD_NOTIFICATION_URI = "/api/v3/notification";
 
+    String UPDATE_NOTIFICATION_URI = "/api/v3/notification/";
+
     String GET_STATUS_URI = "/api/v3/system/status";
 
     String GET_SERIES_LIST_URI = "/api/v3/series";
@@ -67,6 +69,11 @@ public interface SonarrV3Api {
      * 添加 webhook 通知
      */
     void addWebhookNotification(AddWebhookNotification notification);
+
+    /**
+     * 更新 webhook 通知
+     */
+    void updateWebhookNotification(AddWebhookNotification notification);
 
     /**
      * 获取 sonarr 状态

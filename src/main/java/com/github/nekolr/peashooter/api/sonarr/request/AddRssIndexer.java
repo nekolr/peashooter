@@ -15,10 +15,10 @@ public class AddRssIndexer {
     private List<Field> fields;
     private Integer priority = 25;
     private Boolean enableRss = true;
-    private Boolean supportRss = true;
+    private Boolean supportsRss = true;
     private Long downloadClientId = 0L;
     private String protocol = "torrent";
-    private Boolean supportSearch = false;
+    private Boolean supportsSearch = false;
     private Boolean enableAutomaticSearch = false;
     private Boolean enableInteractiveSearch = false;
     private String implementation = "TorrentRssIndexer";

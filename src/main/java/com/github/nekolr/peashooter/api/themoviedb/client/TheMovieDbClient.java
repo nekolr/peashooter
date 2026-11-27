@@ -9,6 +9,7 @@ import com.github.nekolr.peashooter.util.JacksonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Component;
@@ -51,7 +52,7 @@ public class TheMovieDbClient implements TheMovieDbApi {
     @Retryable(multiplier = 2)
     public List<FindAliasTitle.Title> findAliasTitles(Integer seriesId) {
         String apiKey = settingsManager.get().getTheMovieDb().getApiKey();
-        Boolean useProxy = settingsManager.get().getTheMovieDb().getUseProxy();
+        boolean useProxy = Boolean.TRUE.equals(settingsManager.get().getTheMovieDb().getUseProxy());
         String url = THE_MOVIE_DB_HOST + MessageFormat.format(FIND_ALIAS_TITLE_URI, String.valueOf(seriesId));
         if (useProxy) {
             return this.doFindAliasTitles(proxyRestClientProvider.get(), url, apiKey);
@@ -62,13 +63,19 @@ public class TheMovieDbClient implements TheMovieDbApi {
 
     private Optional<FindById.TvResult> findById(String id, String externalSource) {
         String apiKey = settingsManager.get().getTheMovieDb().getApiKey();
-        Boolean useProxy = settingsManager.get().getTheMovieDb().getUseProxy();
+        boolean useProxy = Boolean.TRUE.equals(settingsManager.get().getTheMovieDb().getUseProxy());
         String url = THE_MOVIE_DB_HOST + MessageFormat.format(FIND_BY_ID_URI, id);
         if (useProxy) {
             return this.doFindById(proxyRestClientProvider.get(), url, apiKey, externalSource);
         } else {
             return this.doFindById(defaultRestClient, url, apiKey, externalSource);
         }
+    }
+
+    private static boolean isNonRetryableClientError(HttpStatusCode status) {
+        return status.is4xxClientError()
+                && status.value() != HttpStatus.TOO_MANY_REQUESTS.value()
+                && status.value() != HttpStatus.REQUEST_TIMEOUT.value();
     }
 
     private Optional<FindById.TvResult> doFindById(RestClient restClient, String url, String apiKey, String externalSource) {
@@ -79,15 +86,19 @@ public class TheMovieDbClient implements TheMovieDbApi {
                         .queryParam(FIND_SERIES_URI_PARAM_EXTERNAL_SOURCE, externalSource)
                         .build())
                 .retrieve()
+                // 仅忽略不可重试的 4xx（保留 429 限流与 408 超时，让 @Retryable 正常退避重试）
+                .onStatus(TheMovieDbClient::isNonRetryableClientError, (req, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() != HttpStatus.OK) {
+        if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
+            log.warn("请求 TMDb findById 失败，status: {}", response.getStatusCode());
             return Optional.empty();
         }
 
         FindById findById = JacksonUtils.tryParse(() ->
                 JacksonUtils.getObjectMapper().readValue(response.getBody(), FindById.class));
-        if (!CollectionUtils.isEmpty(findById.tv_results())) {
+        if (findById != null && !CollectionUtils.isEmpty(findById.tv_results())) {
             return Optional.of(findById.tv_results().getFirst());
         }
 
@@ -100,15 +111,19 @@ public class TheMovieDbClient implements TheMovieDbApi {
                         .queryParam(FIND_SERIES_URI_PARAM_API_KEY, apiKey)
                         .build())
                 .retrieve()
+                // 仅忽略不可重试的 4xx（保留 429 限流与 408 超时，让 @Retryable 正常退避重试）
+                .onStatus(TheMovieDbClient::isNonRetryableClientError, (req, resp) -> {
+                })
                 .toEntity(String.class);
 
-        if (response.getStatusCode() != HttpStatus.OK) {
+        if (response.getStatusCode() != HttpStatus.OK || response.getBody() == null) {
+            log.warn("请求 TMDb findAliasTitles 失败，status: {}", response.getStatusCode());
             return Collections.emptyList();
         }
 
         FindAliasTitle findAliasTitle = JacksonUtils.tryParse(() ->
                 JacksonUtils.getObjectMapper().readValue(response.getBody(), FindAliasTitle.class));
-        if (!CollectionUtils.isEmpty(findAliasTitle.results())) {
+        if (findAliasTitle != null && !CollectionUtils.isEmpty(findAliasTitle.results())) {
             return findAliasTitle.results();
         }
 

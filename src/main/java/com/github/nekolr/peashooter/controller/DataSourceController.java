@@ -6,6 +6,7 @@ import com.github.nekolr.peashooter.controller.vo.datasource.ItemTitleVo;
 import com.github.nekolr.peashooter.controller.vo.datasource.MatchResultVo;
 import com.github.nekolr.peashooter.dto.JsonBean;
 import com.github.nekolr.peashooter.entity.domain.DataSource;
+import com.github.nekolr.peashooter.service.DataSourceRssRefreshJobService;
 import com.github.nekolr.peashooter.service.IDataSourceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -21,6 +22,7 @@ import java.util.List;
 public class DataSourceController {
 
     private final IDataSourceService dataSourceService;
+    private final DataSourceRssRefreshJobService refreshJobService;
 
     /**
      * 保存数据源
@@ -41,11 +43,11 @@ public class DataSourceController {
     }
 
     /**
-     * 刷新数据源的 rss 文件
+     * 刷新数据源的 rss 文件（同时级联刷新关联分组与自动分组）
      */
     @PostMapping("refreshRss")
     public JsonBean<Void> refreshRss(@RequestParam("id") Long id) {
-        dataSourceService.refreshRss(id);
+        refreshJobService.doExecute(id);
         return JsonBean.ok();
     }
 
